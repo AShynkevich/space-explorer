@@ -51,7 +51,8 @@ go test -race ./...              # unit tests
 go vet ./... && gofmt -l .       # must print nothing
 (cd frontend && npm test)        # JS unit tests (node:test + jsdom)
 wails build                      # -> build/bin/space-explorer.app (needs frontend/dist/gitkeep to exist)
-scripts/build.sh [os/arch ...]   # GUI + scantool -> build/bin/<os>-<arch>/ (default: this host + windows/amd64)
+scripts/build.sh [os/arch ...]   # GUI+TUI+scantool -> build/bin/<os>-<arch>/ (default: all 6 targets)
+scripts/package-macos.sh [arch]  # already built macOS app -> build/bin/space-explorer-<ver>-macos-<arch>.zip
 wails dev                        # live-reload dev mode
 go build -o /tmp/scantool ./cmd/scantool && /tmp/scantool -depth 2 <folder>   # CLI scanner, prints tree + memory
 ```
@@ -121,6 +122,10 @@ internal/tui/              terminal UI (Bubble Tea + lipgloss, MIT) over the sam
 cmd/space-explorer-tui/    TUI entry point: `space-explorer-tui [folder]`
 cmd/scantool/              dev CLI to validate against `du` and measure memory
 build/                     Wails platform assets (icons, plist, NSIS); build/bin is output
+scripts/build.sh           all-platform build: CLIs via go, GUI via wails / Docker
+scripts/package-macos.sh   -> build/bin/space-explorer-<ver>-macos-<arch>.zip
+scripts/fix-gatekeeper.command   shipped in that zip: clears quarantine, installs, launches
+scripts/linux-builder.Dockerfile, scripts/dist-readme-macos.txt   helpers for the above
 ```
 Each package has `_test.go` files next to the code (`go test -race ./...`).
 
@@ -167,7 +172,8 @@ Measured (M4 Pro, SSD): home 200 GB / 1.4M files -> 16.6 s, 22.6k nodes, 20 MB R
 
 ## Verification (milestone 6)
 - Memory (target < ~250 MB): scanner peak RSS 20 MB (home, 1.4M files) / 29 MB (`/`, 2.3M files). Whole app idle on macOS = Go process ~95 MB + WebKit helpers ~70 MB = ~160 MB (measured by pid, excluding other apps' WebKit processes). Not yet measured: app RSS *during* a GUI scan.
-- Cross-compile: `go build ./internal/... ./cmd/...` OK for windows/{amd64,arm64}, linux/{amd64,arm64}, darwin/amd64; root package builds for windows and vets for linux. `wails build -platform windows/amd64 -o space-explorer.exe` works from macOS (output in `build/bin`, git-ignored). Linux GUI build needs GTK3/WebKitGTK on a Linux host.
+- Cross-compile: `go build ./internal/... ./cmd/...` OK for windows/{amd64,arm64}, linux/{amd64,arm64}, darwin/amd64; root package builds for windows and vets for linux. `wails build -platform windows/amd64 -o space-explorer.exe` works from macOS (output in `build/bin`, git-ignored). The Linux GUI needs GTK3/WebKitGTK: `scripts/build.sh` builds it in Docker (`scripts/linux-builder.Dockerfile`, `-tags webkit2_41`) when the host is not Linux; the first emulated arch takes ~12 min, later runs reuse the image and Go caches.
+- macOS distribution: `scripts/package-macos.sh [arch]` (also run by `scripts/build.sh` for every darwin target) writes `build/bin/space-explorer-<ver>-macos-<arch>.zip` with `Space Explorer.app` (renamed only, ad-hoc signature re-verified), the TUI, `fix-gatekeeper.command` and `scripts/dist-readme-macos.txt` filled in with version/arch. The zip uses `zip -X` so it carries no AppleDouble files. `scripts/fix-gatekeeper.command` is the target-side fix: clears quarantine on its folder and on an installed copy, verifies the signature, offers to copy the app to `INSTALL_DIR` (default `/Applications`), launches it; falls back to an installed app when only the script is left in Downloads. Reproduced on a copy of the zip: with `com.apple.quarantine` set, `open` refuses (macOS calls the ad-hoc app "damaged"/"cannot verify"); `codesign -v` still passes and clearing quarantine makes it launch, so the fix is quarantine-only, not a broken bundle. Tested the helper end to end in temp dirs: quarantine cleared on folder and install, install path with `INSTALL_DIR`, interactive prompt answering "n", script-only fallback, empty folder (exit 1) and a corrupted binary (signature check fails, exit 1). Not notarized (needs a paid Apple Developer account).
 - `vite build` / `npm run build` deletes `frontend/dist/gitkeep`; `touch frontend/dist/gitkeep` before `wails build`.
 - README.md is user-facing (usage, build per platform, measurements).
 
