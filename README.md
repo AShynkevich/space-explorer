@@ -43,19 +43,39 @@ Requirements: Go, Node.js, and the [Wails v2 CLI](https://wails.io/docs/gettings
 ```
 wails dev                          # live-reload development
 wails build                        # release build into build/bin
-scripts/build.sh                   # this OS + Windows, collected per platform
+scripts/build.sh                   # every platform, collected per target
 scripts/build.sh linux/amd64       # explicit targets (os/arch)
+scripts/package-macos.sh [arch]    # zip of an already built macOS target
 ```
 
-`scripts/build.sh` puts the app and the `scantool` CLI into `build/bin/<os>-<arch>/`
-(e.g. `build/bin/darwin-arm64/space-explorer.app`) plus `space-explorer-tui`. A GUI that the current host cannot
-build (Linux from macOS) is skipped with a warning; `scantool` is still built.
+`scripts/build.sh` builds the app, `space-explorer-tui` and the `scantool` CLI into
+`build/bin/<os>-<arch>/`, by default for darwin/{arm64,amd64}, windows/{amd64,arm64} and
+linux/{amd64,arm64}. The Linux GUI needs GTK3 and WebKitGTK, so off Linux it is built in Docker
+(`scripts/linux-builder.Dockerfile`); without Docker that GUI is skipped with a warning and the
+CLIs are still built. The first emulated run (e.g. linux/amd64 on Apple Silicon) takes several
+minutes; later runs reuse the image and Go caches.
+
+Every macOS target also gets a ready-to-copy archive:
+`build/bin/space-explorer-<version>-macos-<arch>.zip`, containing `Space Explorer.app`,
+`space-explorer-tui`, a short README, and `fix-gatekeeper.command`. Double-clicking that helper
+clears the download flag, checks the signature, offers to copy the app to `/Applications` and
+starts it. The app is ad-hoc signed, not notarized by Apple, so macOS blocks it as soon as it
+carries the download flag and may even call it "damaged" — the app itself is fine. By hand:
+
+```
+xattr -dr com.apple.quarantine ~/Downloads/space-explorer-<version>-macos-<arch>
+xattr -dr com.apple.quarantine "/Applications/Space Explorer.app"
+```
+
+Right-click → Open usually does not help for the "damaged" variant; these commands do. Copies
+made from a USB stick, an SMB share or with `scp` carry no flag at all. For Desktop, Documents or
+Mail, grant Full Disk Access, otherwise those folders are reported as unreadable.
 
 | Platform | Notes |
 |---|---|
-| macOS | Uses the built-in WebKit. `wails build` produces `build/bin/space-explorer.app`. |
+| macOS | Uses the built-in WebKit; builds for arm64 and amd64 from any Mac. `scripts/build.sh` also writes the zip above. |
 | Windows | Needs WebView2 (included in Windows 10/11). Cross-compiles from macOS with `wails build -platform windows/amd64`; add `-nsis` on Windows for an installer. Not yet run on a real Windows machine. |
-| Linux | Needs GTK3 and WebKitGTK dev packages (see the Wails docs). Build on Linux; cannot be cross-compiled from macOS. Not yet run on a real Linux machine. |
+| Linux | Needs GTK3 and WebKitGTK (`libwebkit2gtk-4.1`); built in Docker when the host is not Linux. Not yet run on a real Linux machine. |
 
 ## Development
 

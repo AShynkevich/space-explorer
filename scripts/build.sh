@@ -10,6 +10,7 @@
 # WebKitGTK, so on a non-Linux host it is built inside Docker (scripts/linux-builder.Dockerfile);
 # without Docker it is skipped with a warning. The CLI tools always cross-compile.
 # A non-native Linux arch runs under emulation and is slow the first time.
+# Every macOS target also gets a ready-to-copy zip (scripts/package-macos.sh).
 set -euo pipefail
 
 # Ctrl+C must stop the whole script, not just the running child (e.g. docker).
@@ -101,6 +102,14 @@ build_cli() { # os arch dest cmd-name
   GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w" -o "$dest/$file" "./cmd/$name"
 }
 
+# macOS distributions: a zip with a renamed app, the TUI and install notes.
+# Prints the archive path and checksum (indented); nothing for other OSes.
+package_dist() { # os arch
+  [ "$1" = darwin ] || return 0
+  "$ROOT/scripts/package-macos.sh" "$2" | sed "s|^|    |; s|$ROOT/||"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "    dist FAILED" >&2; return 1; }
+}
+
 failed=0
 for t in "${targets[@]}"; do
   os="${t%/*}"; arch="${t#*/}"
@@ -117,8 +126,12 @@ for t in "${targets[@]}"; do
   done
 
   if gui_supported "$os"; then
-    if build_gui "$os" "$arch" "$dest"; then echo "    space-explorer ok"
-    else echo "    space-explorer FAILED" >&2; failed=1; fi
+    if build_gui "$os" "$arch" "$dest"; then
+      echo "    space-explorer ok"
+      package_dist "$os" "$arch" || failed=1
+    else
+      echo "    space-explorer FAILED" >&2; failed=1
+    fi
   else
     echo "    space-explorer skipped: needs a $os host or Docker (see header notes)" >&2
   fi
